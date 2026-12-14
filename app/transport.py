@@ -106,8 +106,8 @@ class TransportationTools:
              "description": "Retrieve authorized petrol, diesel, CNG or LPG prices."},
             {"name": "get_nearby_fuel_stations", "status": "osm_configured",
              "description": "Find mapped fuel stations near coordinates through OpenStreetMap Overpass."},
-            {"name": "get_ev_charging_stations", "status": "provider_required",
-             "description": "Find EV charging locations from an authorized provider."},
+            {"name": "get_ev_charging_stations", "status": "osm_or_provider_configured",
+             "description": "Find EV charging stations from an authorized provider or OpenStreetMap Overpass."},
             {"name": "get_transport_routes", "status": "static_or_provider",
              "description": "Retrieve transit or road route information."},
             {"name": "get_bus_information", "status": "static",
@@ -176,10 +176,17 @@ class TransportationTools:
             "freshness": "live unavailable",
         }
 
-    def get_nearby_fuel_stations(self, latitude: float, longitude: float,
-                                 radius_m: int = 5000) -> Dict[str, object]:
+    def _query_overpass_amenities(
+        self,
+        amenity: str,
+        default_name: str,
+        latitude: float,
+        longitude: float,
+        radius_m: int = 5000,
+        disclaimer: str = "OSM listings may be incomplete or outdated. Confirm availability before travelling.",
+    ) -> Dict[str, object]:
         radius_m = max(100, min(int(radius_m), 5000))
-        cache_key = (round(latitude, 4), round(longitude, 4), radius_m)
+        cache_key = (amenity, round(latitude, 4), round(longitude, 4), radius_m)
         with self._station_cache_lock:
             cached = self._station_cache.get(cache_key)
             if cached and time.monotonic() - cached[0] < 120:
@@ -187,9 +194,9 @@ class TransportationTools:
 
         query = (
             "[out:json][timeout:10];("
-            f"node(around:{radius_m},{latitude},{longitude})[amenity=fuel];"
-            f"way(around:{radius_m},{latitude},{longitude})[amenity=fuel];"
-            f"relation(around:{radius_m},{latitude},{longitude})[amenity=fuel];"
+            f"node(around:{radius_m},{latitude},{longitude})[amenity={amenity}];"
+            f"way(around:{radius_m},{latitude},{longitude})[amenity={amenity}];"
+            f"relation(around:{radius_m},{latitude},{longitude})[amenity={amenity}];"
             ");out center tags 50;"
         )
         try:
@@ -203,7 +210,7 @@ class TransportationTools:
         except (httpx.HTTPError, ValueError) as exc:
             return {
                 "status": "provider_error",
-                "reason": f"OpenStreetMap station lookup is temporarily unavailable: {exc}",
+                "reason": f"OpenStreetMap {amenity} lookup is temporarily unavailable: {exc}",
                 "latitude": latitude,
                 "longitude": longitude,
                 "radius_m": radius_m,
@@ -248,7 +255,7 @@ class TransportationTools:
             except (TypeError, ValueError):
                 continue
             station = {
-                "name": tags.get("name") or tags.get("brand") or "Fuel station",
+                "name": tags.get("name") or tags.get("brand") or tags.get("operator") or default_name,
                 "brand": tags.get("brand"),
                 "operator": tags.get("operator"),
                 "address": ", ".join(filter(None, [
@@ -276,11 +283,22 @@ class TransportationTools:
                        "url": "https://www.openstreetmap.org/copyright"},
             "retrieved_at": utc_now(),
             "freshness": "retrieved from OSM; completeness and operating status not guaranteed",
-            "disclaimer": "OSM listings may be incomplete or outdated. Confirm the station is open and sells the required fuel before travelling.",
+            "disclaimer": disclaimer,
         }
         with self._station_cache_lock:
             self._station_cache[cache_key] = (time.monotonic(), result)
         return result
+
+    def get_nearby_fuel_stations(self, latitude: float, longitude: float,
+                                 radius_m: int = 5000) -> Dict[str, object]:
+        return self._query_overpass_amenities(
+            amenity="fuel",
+            default_name="Fuel station",
+            latitude=latitude,
+            longitude=longitude,
+            radius_m=radius_m,
+            disclaimer="OSM listings may be incomplete or outdated. Confirm the station is open and sells the required fuel before travelling.",
+        )
 
     @staticmethod
     def _distance_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -296,18 +314,40 @@ class TransportationTools:
 
     def get_ev_charging_stations(self, latitude: float, longitude: float,
                                  radius_m: int = 5000) -> Dict[str, object]:
-        return {
-            "status": "unavailable",
-            "reason": "No authorized EV charging-location provider is configured.",
-            "latitude": latitude,
-            "longitude": longitude,
-            "radius_m": radius_m,
-            "data": [],
-            "source": {"name": "TSSPDCL / network operator",
-                       "url": "https://www.tssspdcl.in"},
-            "retrieved_at": utc_now(),
-            "freshness": "live unavailable",
-        }
+        provider_url = getattr(settings, "EV_CHARGING_PROVIDER_URL", "").strip()
+        if provider_url:
+            try:
+                with httpx.Client(timeout=8.0) as client:
+                    response = client.get(
+                        provider_url,
+                        params={"latitude": latitude, "longitude": longitude, "radius_m": radius_m},
+                    )
+                    response.raise_for_status()
+                    payload = response.json()
+                if isinstance(payload, dict):
+                    payload.setdefault("retrieved_at", utc_now())
+                    payload.setdefault("source", {"url": provider_url})
+                    return payload
+            except (httpx.HTTPError, ValueError, TypeError) as exc:
+                return {
+                    "status": "provider_error",
+                    "reason": f"Configured EV charging provider failed: {exc}",
+                    "latitude": latitude,
+                    "longitude": longitude,
+                    "radius_m": radius_m,
+                    "stations": [],
+                    "source": {"url": provider_url},
+                    "retrieved_at": utc_now(),
+                    "freshness": "unavailable",
+                }
+        return self._query_overpass_amenities(
+            amenity="charging_station",
+            default_name="EV charging station",
+            latitude=latitude,
+            longitude=longitude,
+            radius_m=radius_m,
+            disclaimer="OSM EV charging listings may be incomplete or outdated. Verify connector compatibility and operational status before travelling.",
+        )
 
     def get_bus_information(self) -> Dict[str, object]:
         terminals = [p for p in HYDERABAD_TRANSPORT_POINTS if p["type"] == "bus_terminal"]

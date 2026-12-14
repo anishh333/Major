@@ -382,6 +382,8 @@ class RAGQueryResponse(BaseModel):
     query_timestamp: str
     session_id: Optional[str] = None
     transport_data: Optional[Dict[str, Any]] = None
+    twin_data: Optional[Dict[str, Any]] = None
+    mcp_tools_used: List[Dict[str, Any]] = []
 
 
 # --- AUDIT SCHEMAS ---

@@ -19,6 +19,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
 
+from pydantic import BaseModel, Field
+
 from app.config import settings, BASE_DIR, DEMO_ACCOUNTS, DEMO_EMAILS
 from app.models import (
     UserRole, UserStatus, DocAccessLevel,
@@ -35,10 +37,21 @@ from app.auth import (
 from app.civicconnect import router as civicconnect_router
 from app.database import db
 from app.ingestion import ingestion_engine
+from app.mcp_gateway import mcp_gateway, resolve_security_context
 from app.rag import rag_orchestrator
 from app.audit import record_audit
 from app.translator import translator
 from app.transport import transport_tools
+from app.twin import twin_engine
+from app.departments_policy import get_department_policy
+from app.official_ops import (
+    create_advisory_draft,
+    decide_advisory,
+    get_department_triage,
+    list_department_advisories,
+    list_public_advisories,
+    simulate_department_scenario,
+)
 
 
 # Initialize FastAPI App
@@ -88,15 +101,23 @@ async def health_check():
         except Exception:
             ollama_ok = False
 
+    active_llm = (
+        f"Ollama {settings.OLLAMA_MODEL}" if (settings.USE_OLLAMA and ollama_ok)
+        else f"Gemini {settings.GEMINI_MODEL}" if settings.GEMINI_API_KEY
+        else settings.HF_LLM_MODEL
+    )
+
     return {
         "status": "healthy",
         "app": settings.APP_NAME,
         "version": settings.APP_VERSION,
         "environment": settings.APP_ENV,
-        "active_llm": f"Ollama {settings.OLLAMA_MODEL}" if (settings.USE_OLLAMA and ollama_ok) else settings.HF_LLM_MODEL,
+        "active_llm": active_llm,
         "use_ollama": settings.USE_OLLAMA,
         "ollama_model": settings.OLLAMA_MODEL,
         "ollama_connected": ollama_ok,
+        "gemini_configured": bool(settings.GEMINI_API_KEY),
+        "gemini_model": settings.GEMINI_MODEL,
         "hf_llm_model": settings.HF_LLM_MODEL,
         "hf_embedding_model": settings.HF_EMBEDDING_MODEL,
         "supabase_connected": db.use_supabase,
@@ -415,7 +436,7 @@ async def query_rag(
     4. Invokes Hugging Face LLM.
     5. Returns structured answer with source citations, URLs, helplines & location data.
     """
-    result = rag_orchestrator.process_query(req, user)
+    result = await rag_orchestrator.aprocess_query(req, user)
     session_id = req.session_id or str(uuid.uuid4())
     now_str = datetime.now(timezone.utc).isoformat()
     db.ensure_chat_session(
@@ -554,9 +575,125 @@ async def get_audit_trail(
     limit: int = 50,
     current_user: Dict[str, Any] = Depends(get_current_user)
 ):
-    """View system audit logs (ADMIN and authorized OFFICIAL only)."""
+    """View system audit logs (ADMIN sees all; verified OFFICIAL sees only own/departmental events)."""
     await require_role(current_user, [UserRole.ADMIN.value, UserRole.OFFICIAL.value])
-    return db.get_audit_logs(limit=limit)
+    logs = db.get_audit_logs(limit=max(limit, 100) if current_user["role"] == UserRole.OFFICIAL.value else limit)
+    if current_user["role"] == UserRole.ADMIN.value:
+        return logs[:limit]
+
+    dept = current_user.get("department")
+    uid = current_user.get("sub")
+    scoped = [
+        entry for entry in logs
+        if entry.get("user_id") == uid
+        or (
+            dept
+            and entry.get("resource_type") in {"ADVISORY", "DOCUMENT", "DEPARTMENT_OPS", "MCP_TOOL"}
+            and entry.get("details", {}).get("department") == dept
+        )
+    ]
+    return scoped[:limit]
+
+
+# --- DEPARTMENT OFFICIAL OPERATIONS (PII-SAFE TRIAGE, HITL ADVISORIES & SIMULATOR) ---
+
+class AdvisoryDraftRequest(BaseModel):
+    district: Optional[str] = Field(None, max_length=100)
+    focus: str = Field(default="operational_triage", max_length=200)
+    scenario_type: Optional[str] = Field(None, max_length=100)
+    department: Optional[str] = Field(None, max_length=200)
+
+
+class AdvisoryDecisionRequest(BaseModel):
+    decision: str = Field(..., description="'approve' or 'reject'")
+    expected_version: Optional[int] = Field(None, ge=1)
+    title: Optional[str] = Field(None, max_length=160)
+    advisory_text: Optional[str] = Field(None, max_length=1800)
+    decision_note: Optional[str] = Field(None, max_length=500)
+
+
+class ScenarioSimulationRequest(BaseModel):
+    scenario_type: str = Field(..., min_length=1, max_length=100)
+    district: Optional[str] = Field(None, max_length=100)
+    department: Optional[str] = Field(None, max_length=200)
+
+
+@app.get("/api/official/triage")
+async def official_department_triage(
+    district: Optional[str] = None,
+    department: Optional[str] = None,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """PII-redacted, hazard-first departmental triage dashboard."""
+    await require_role(current_user, [UserRole.ADMIN.value, UserRole.OFFICIAL.value])
+    return get_department_triage(current_user, district=district, requested_department=department)
+
+
+@app.get("/api/official/advisories")
+async def official_list_advisories(
+    status_filter: Optional[str] = None,
+    department: Optional[str] = None,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """List HITL advisory drafts & decisions scoped to the verified official's department & district."""
+    await require_role(current_user, [UserRole.ADMIN.value, UserRole.OFFICIAL.value])
+    return list_department_advisories(current_user, status_filter=status_filter, requested_department=department)
+
+
+@app.post("/api/official/advisories/draft", status_code=201)
+async def official_create_advisory_draft(
+    req: AdvisoryDraftRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Generate a grounded operational advisory draft in pending_approval state (never auto-published)."""
+    await require_role(current_user, [UserRole.ADMIN.value, UserRole.OFFICIAL.value])
+    return create_advisory_draft(
+        current_user,
+        district=req.district,
+        focus=req.focus,
+        scenario_type=req.scenario_type,
+        requested_department=req.department,
+    )
+
+
+@app.post("/api/official/advisories/{advisory_id}/decide")
+async def official_decide_advisory(
+    advisory_id: str,
+    req: AdvisoryDecisionRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Human-in-the-loop approval or rejection of a departmental advisory draft."""
+    await require_role(current_user, [UserRole.ADMIN.value, UserRole.OFFICIAL.value])
+    return decide_advisory(
+        current_user,
+        advisory_id=advisory_id,
+        decision=req.decision,
+        expected_version=req.expected_version,
+        advisory_text=req.advisory_text,
+        title=req.title,
+        decision_note=req.decision_note,
+    )
+
+
+@app.post("/api/official/simulate")
+async def official_simulate_scenario(
+    req: ScenarioSimulationRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Run a department-scoped What-If stress/monsoon scenario simulation."""
+    await require_role(current_user, [UserRole.ADMIN.value, UserRole.OFFICIAL.value])
+    return simulate_department_scenario(
+        current_user,
+        scenario_type=req.scenario_type,
+        district=req.district,
+        requested_department=req.department,
+    )
+
+
+@app.get("/api/advisories/public")
+async def get_public_advisories(district: Optional[str] = None, limit: int = 10):
+    """Return ONLY human-approved public department advisories for the Citizen & City Portal."""
+    return list_public_advisories(district=district, limit=limit)
 
 
 # --- TELANGANA CIVIC DATA ---
@@ -642,6 +779,40 @@ async def get_transport_overview():
         ]
     }
 
+class MCPToolCallRequest(BaseModel):
+    tool_name: str = Field(..., min_length=1, max_length=100)
+    arguments: Dict[str, Any] = Field(default_factory=dict)
+
+
+@app.get("/api/mcp/tools")
+async def list_mcp_tools(user: Optional[Dict[str, Any]] = Depends(get_current_user_optional)):
+    """Return role-authorized MCP tools and JSON schemas for the active caller."""
+    sec_ctx = resolve_security_context(user)
+    tools = await mcp_gateway.list_authorized_tools(user)
+    return {
+        "effective_role": sec_ctx["effective_role"],
+        "tools_count": len(tools),
+        "tools": tools,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@app.post("/api/mcp/call")
+async def execute_mcp_tool(
+    req: MCPToolCallRequest,
+    user: Optional[Dict[str, Any]] = Depends(get_current_user_optional),
+):
+    """Execute a registered MCP tool strictly through the backend zero-trust policy gateway."""
+    result = await mcp_gateway.call_tool(req.tool_name, req.arguments, user=user)
+    if result["status"] == "unknown_tool":
+        raise HTTPException(status_code=404, detail=result["error"])
+    if result["status"] == "permission_denied":
+        raise HTTPException(status_code=403, detail=result["error"])
+    if result["status"] == "invalid_arguments":
+        raise HTTPException(status_code=422, detail=result["error"])
+    return result
+
+
 @app.get("/api/transport/tools")
 async def get_transport_tools(current_user: Dict[str, Any] = Depends(get_current_user_optional)):
             """Return registered transportation tool capabilities and provider status."""
@@ -669,7 +840,57 @@ async def get_fuel_stations(latitude: float, longitude: float, radius_m: int = 5
 
 @app.get("/api/transport/ev-charging")
 async def get_ev_stations(latitude: float, longitude: float, radius_m: int = 5000):
+            if not -90 <= latitude <= 90 or not -180 <= longitude <= 180:
+                raise HTTPException(status_code=422, detail="Invalid latitude or longitude.")
+            if not 100 <= radius_m <= 5000:
+                raise HTTPException(status_code=422, detail="radius_m must be between 100 and 5000.")
             return transport_tools.get_ev_charging_stations(latitude, longitude, radius_m)
+
+
+@app.get("/api/twin/overview")
+async def get_twin_overview(
+    latitude: float = 17.3850,
+    longitude: float = 78.4867,
+    district: str = "Hyderabad",
+    domain: str = "all",
+):
+    """Unified Urban Digital Twin telemetry across environment, water, power, transport, and civic pulse."""
+    if not -90 <= latitude <= 90 or not -180 <= longitude <= 180:
+        raise HTTPException(status_code=422, detail="Invalid latitude or longitude.")
+    if domain not in {"all", "water", "power", "environment", "transport", "civic_hotspots"}:
+        raise HTTPException(status_code=422, detail="Invalid twin domain.")
+    return twin_engine.get_overview(
+        latitude=latitude,
+        longitude=longitude,
+        district=district,
+        domain=domain,
+    )
+
+
+@app.get("/api/twin/environment")
+async def get_twin_environment(latitude: float = 17.3850, longitude: float = 78.4867):
+    if not -90 <= latitude <= 90 or not -180 <= longitude <= 180:
+        raise HTTPException(status_code=422, detail="Invalid latitude or longitude.")
+    return twin_engine.get_environment_telemetry(latitude=latitude, longitude=longitude)
+
+
+@app.get("/api/twin/civic-hotspots")
+async def get_twin_civic_hotspots(
+    district: Optional[str] = None,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Role- and department-protected anonymized CivicConnect hotspot counts."""
+    await require_role(current_user, [UserRole.ADMIN.value, UserRole.OFFICIAL.value])
+    if current_user["role"] == UserRole.OFFICIAL.value:
+        policy = get_department_policy(current_user.get("department"))
+        if not policy:
+            raise HTTPException(status_code=403, detail="Official department has no configured hotspot scope.")
+        return twin_engine.get_civic_hotspots(
+            district=district,
+            allowed_categories=policy.civic_categories,
+            allowed_districts=policy.allowed_districts,
+        )
+    return twin_engine.get_civic_hotspots(district=district)
 
 
 @app.get("/api/transport/bus")

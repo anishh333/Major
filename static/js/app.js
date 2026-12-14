@@ -24,7 +24,39 @@ const HYBO = {
     this.loadDepartments();
     this.loadTransportOverview();
     this.loadPortalDirectoryData();
+    this.loadPublicAdvisories();
     this.checkSystemHealth();
+  },
+
+  async loadPublicAdvisories() {
+    const strip = document.getElementById('public-advisories-strip');
+    if (!strip) return;
+    try {
+      const res = await fetch('/api/advisories/public?limit=4');
+      if (!res.ok) return;
+      const items = await res.json();
+      if (!items.length) {
+        strip.classList.add('hidden');
+        strip.innerHTML = '';
+        return;
+      }
+      strip.classList.remove('hidden');
+      strip.innerHTML = '';
+      items.forEach(item => {
+        const pill = document.createElement('div');
+        pill.className = `public-advisory-pill ${item.severity === 'critical' ? 'critical' : ''}`;
+        const strong = document.createElement('strong');
+        strong.textContent = `📢 [${item.district}] ${item.title}`;
+        const p = document.createElement('div');
+        p.style.marginTop = '0.2rem';
+        p.textContent = item.advisory_text;
+        pill.appendChild(strong);
+        pill.appendChild(p);
+        strip.appendChild(pill);
+      });
+    } catch {
+      // Optional public advisory banner
+    }
   },
 
   async checkSystemHealth() {
@@ -37,6 +69,9 @@ const HYBO = {
           if (data.active_llm && data.active_llm.toLowerCase().includes('ollama')) {
             badge.innerHTML = `<span>🦙</span><span>Ollama ${data.ollama_model || 'qwen3:8b'}</span>`;
             badge.title = `Active Local LLM Engine: Ollama ${data.ollama_model} (Connected: ${data.ollama_connected})`;
+          } else if (data.active_llm && data.active_llm.toLowerCase().includes('gemini')) {
+            badge.innerHTML = `<span>✨</span><span>${data.active_llm}</span>`;
+            badge.title = `Active Cloud LLM: ${data.active_llm}`;
           } else {
             badge.innerHTML = `<span>🤗</span><span>${data.active_llm || 'HF Inference'}</span>`;
             badge.title = `Active Remote LLM: ${data.active_llm}`;
@@ -138,6 +173,7 @@ const HYBO = {
       AdminModule.loadSystemConfig();
       AdminModule.loadDocuments();
     } else if (tabId === 'official' && typeof AdminModule !== 'undefined') {
+      AdminModule.loadOfficialConsole();
       AdminModule.loadOfficialDocuments();
     } else if (tabId === 'transportation' && typeof TransportationMap !== 'undefined') {
       TransportationMap.init();
@@ -189,7 +225,10 @@ const HYBO = {
       if (roleSelect) {
         if (user.role === 'ADMIN') roleSelect.value = 'admin';
         else if (user.role === 'OFFICIAL' && !isPending) {
-          roleSelect.value = (user.department === 'Telangana Transport Department') ? 'official_transport' : 'official_verified';
+          roleSelect.value =
+            user.department === 'Telangana Transport Department' ? 'official_transport'
+            : user.department === 'Southern Power Distribution Company of Telangana' ? 'official_electricity'
+            : 'official_verified';
         }
         else if (user.role === 'OFFICIAL' && isPending) roleSelect.value = 'official_pending';
         else roleSelect.value = 'citizen';
@@ -200,6 +239,10 @@ const HYBO = {
       authActionBtn.textContent = 'Sign In / Register';
       authActionBtn.onclick = () => this.openAuthModal('login');
       if (roleSelect) roleSelect.value = '';
+    }
+    if (typeof AdminModule !== 'undefined') {
+      AdminModule.loadOfficialConsole();
+      AdminModule.loadOfficialDocuments();
     }
   },
 
@@ -236,7 +279,7 @@ const HYBO = {
       this.token = data.access_token;
       localStorage.setItem('hybo_token', this.token);
       this.currentUser = {id: data.user_id, email: data.email, full_name: data.full_name,
-        role: data.role, status: data.status, department: data.department};
+        role: data.role, status: data.status, department: data.department, district: data.district};
       this.updateUserUI(this.currentUser);
       this.closeAuthModal();
       this.showToast('Signed in as ' + data.full_name + '.');

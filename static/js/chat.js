@@ -197,7 +197,9 @@ const ChatModule = {
           is_telangana_scope: data.is_telangana_scope,
           sources: data.sources || [],
           service_cards: data.service_cards || [],
-          suggested_questions: data.suggested_questions || []
+          suggested_questions: data.suggested_questions || [],
+          mcp_tools_used: data.mcp_tools_used || [],
+          twin_data: data.twin_data || null
         };
 
         this.messages.push(botMsg);
@@ -209,6 +211,9 @@ const ChatModule = {
           && /(nearest|nearby|closest).*(pump|petrol|fuel|station)|(pump|petrol station|fuel station).*(near me|nearby)/i.test(query)
         ) {
           TransportationMap.showFuelStations(data.transport_data);
+        }
+        if (typeof TransportationMap !== 'undefined' && data.twin_data) {
+          TransportationMap.applyTwinAction(data.twin_data);
         }
       } else {
         const err = await res.json();
@@ -372,11 +377,24 @@ const ChatModule = {
           `;
         }
 
+        // MCP tools & Urban Digital Twin sync pills
+        let mcpHtml = '';
+        if ((m.mcp_tools_used && m.mcp_tools_used.length > 0) || m.twin_data) {
+          const toolPills = (m.mcp_tools_used || []).map(t =>
+            `<span class="chat-mcp-pill">🔌 ${this.escapeHtml(t.tool)} (${this.escapeHtml(t.status || 'ok')})</span>`
+          ).join('');
+          const twinBtn = m.twin_data
+            ? `<button type="button" class="chat-twin-btn" onclick="ChatModule.openTwinForMessage('${this.escapeHtml(m.id)}')">🌐 View on Urban Twin</button>`
+            : '';
+          mcpHtml = `<div class="chat-mcp-badges">${toolPills}${twinBtn}</div>`;
+        }
+
         row.innerHTML = `
           <div class="message-avatar">🏛️</div>
           <div class="message-bubble">
             ${scopeBadgeHtml}
             <div>${this.formatMarkdown(m.content)}</div>
+            ${mcpHtml}
             ${sourcesHtml}
             ${serviceCardsHtml}
             ${suggestionsHtml}
@@ -445,6 +463,16 @@ const ChatModule = {
   scrollToBottom() {
     const feed = document.getElementById('chat-messages-scroll');
     if (feed) feed.scrollTop = feed.scrollHeight;
+  },
+
+  openTwinForMessage(msgId) {
+    const msg = this.messages.find(m => m.id === msgId);
+    if (typeof HYBO !== 'undefined' && HYBO.switchTab) {
+      HYBO.switchTab('transportation');
+    }
+    if (msg && msg.twin_data && typeof TransportationMap !== 'undefined') {
+      TransportationMap.applyTwinAction(msg.twin_data);
+    }
   }
 };
 

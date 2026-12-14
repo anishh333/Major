@@ -13,6 +13,264 @@ const AdminModule = {
   init() {
     this.setupDropzone();
     this.setupUploadForm();
+    this.setupOfficialOps();
+  },
+
+  escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[ch]);
+  },
+
+  setupOfficialOps() {
+    document.getElementById('official-refresh-triage-btn')?.addEventListener('click', () => this.loadOfficialConsole());
+    document.getElementById('official-run-sim-btn')?.addEventListener('click', () => this.runScenarioSimulation());
+    document.getElementById('official-draft-advisory-btn')?.addEventListener('click', () => this.draftAdvisory(null));
+  },
+
+  async loadOfficialConsole() {
+    const notice = document.getElementById('official-access-notice');
+    const consoleEl = document.getElementById('official-ops-console');
+    const scopePill = document.getElementById('official-scope-pill');
+    const clearanceBadge = document.getElementById('official-clearance-badge');
+    if (!notice || !consoleEl) return;
+
+    const user = typeof HYBO !== 'undefined' ? HYBO.currentUser : null;
+    const isAuthorized = user && (user.role === 'ADMIN' || (user.role === 'OFFICIAL' && user.status === 'active'));
+    if (!isAuthorized || !HYBO.token) {
+      notice.classList.remove('hidden');
+      consoleEl.classList.add('hidden');
+      if (scopePill) {
+        scopePill.textContent = (user && user.status === 'pending_verification')
+          ? 'Pending Admin Verification (Locked)'
+          : 'Sign in as Verified Official';
+      }
+      if (clearanceBadge) clearanceBadge.textContent = '🔒 Restricted Intranet';
+      return;
+    }
+
+    notice.classList.add('hidden');
+    consoleEl.classList.remove('hidden');
+    await Promise.all([this.loadOfficialTriage(), this.loadOfficialAdvisories()]);
+  },
+
+  async loadOfficialTriage() {
+    const metricsEl = document.getElementById('official-triage-metrics');
+    const breakdownEl = document.getElementById('official-issue-breakdown');
+    const hazardEl = document.getElementById('official-hazard-banner');
+    const privacyEl = document.getElementById('official-privacy-note');
+    const slaEl = document.getElementById('official-sla-note');
+    const scenarioSel = document.getElementById('official-scenario-select');
+    const scopePill = document.getElementById('official-scope-pill');
+    const clearanceBadge = document.getElementById('official-clearance-badge');
+
+    try {
+      const res = await fetch('/api/official/triage', {
+        headers: { 'Authorization': `Bearer ${HYBO.token}` }
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        if (metricsEl) metricsEl.innerHTML = `<div class="twin-kpi-card"><strong>${this.escapeHtml(err.detail || 'Triage unavailable for this department.')}</strong></div>`;
+        return;
+      }
+      const data = await res.json();
+      if (scopePill) scopePill.textContent = `${data.department_code} • ${data.district}`;
+      if (clearanceBadge) clearanceBadge.textContent = `✅ Verified ${data.department_code} Clearance`;
+      if (privacyEl) privacyEl.textContent = data.privacy_guardrail || '';
+      if (slaEl) slaEl.textContent = data.sla_guidance || '';
+
+      if (hazardEl) {
+        if (data.priority_hazards_count > 0) {
+          const items = (data.priority_hazards || []).map(h => `${h.issue} (${h.count})`).join(', ');
+          hazardEl.textContent = `⚠️ PRIORITY LIFE-SAFETY ALERT: ${data.priority_hazards_count} immediate hazard flag(s) in ${data.district} [${items}] — Helpline ${data.helpline}`;
+          hazardEl.classList.remove('hidden');
+        } else {
+          hazardEl.classList.add('hidden');
+        }
+      }
+
+      const env = data.environment || {};
+      const envText = env.status === 'ok'
+        ? `${env.temperature_c ?? '--'}°C · Rain ${env.precipitation_mm ?? 0} mm · ${env.monsoon_alert}`
+        : 'Weather offline';
+      if (metricsEl) {
+        metricsEl.innerHTML = `
+          <div class="twin-kpi-card">
+            <span class="twin-kpi-label">Department Reports</span>
+            <strong class="twin-kpi-value">${data.total_relevant_reports}</strong>
+            <small class="twin-kpi-meta">${this.escapeHtml(data.department_code)} • ${this.escapeHtml(data.district)}</small>
+          </div>
+          <div class="twin-kpi-card">
+            <span class="twin-kpi-label">Immediate Hazards</span>
+            <strong class="twin-kpi-value">${data.priority_hazards_count}</strong>
+            <small class="twin-kpi-meta">Emergency line: ${this.escapeHtml(data.helpline)}</small>
+          </div>
+          <div class="twin-kpi-card">
+            <span class="twin-kpi-label">Local Weather</span>
+            <strong class="twin-kpi-value">${this.escapeHtml(envText)}</strong>
+            <small class="twin-kpi-meta">Open-Meteo live signal</small>
+          </div>
+        `;
+      }
+
+      if (breakdownEl) {
+        const entries = Object.entries(data.issue_breakdown || {});
+        breakdownEl.innerHTML = entries.length
+          ? entries.map(([k, v]) => `<span class="badge badge-info">${this.escapeHtml(k)}: ${v}</span>`).join('')
+          : '<span class="badge badge-success">No active unresolved department drafts in district</span>';
+      }
+
+      if (scenarioSel && Array.isArray(data.allowed_scenarios)) {
+        const currentVal = scenarioSel.value;
+        scenarioSel.innerHTML = data.allowed_scenarios.map(s =>
+          `<option value="${this.escapeHtml(s)}">${this.escapeHtml(s.replaceAll('_', ' '))}</option>`
+        ).join('');
+        if (currentVal && data.allowed_scenarios.includes(currentVal)) scenarioSel.value = currentVal;
+      }
+    } catch (e) {
+      console.warn('Official triage load failed:', e);
+    }
+  },
+
+  async runScenarioSimulation() {
+    const scenarioType = document.getElementById('official-scenario-select')?.value;
+    const resultEl = document.getElementById('official-sim-result');
+    if (!scenarioType || !resultEl || !HYBO.token) return;
+
+    resultEl.textContent = 'Running department scenario simulation...';
+    try {
+      const res = await fetch('/api/official/simulate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${HYBO.token}`
+        },
+        body: JSON.stringify({ scenario_type: scenarioType })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        resultEl.textContent = data.detail || 'Simulation denied.';
+        return;
+      }
+      const actionsHtml = (data.recommended_actions || []).map(a => `<li>${this.escapeHtml(a)}</li>`).join('');
+      const nodesText = (data.affected_twin_nodes || []).length
+        ? data.affected_twin_nodes.map(n => this.escapeHtml(n)).join(', ')
+        : 'Department service zone';
+      resultEl.innerHTML = `
+        <strong>${this.escapeHtml(data.scenario_label)}</strong> <span class="badge badge-warning">${this.escapeHtml(data.risk_level)}</span>
+        <p style="margin: 0.35rem 0;">${this.escapeHtml(data.impact_summary)}</p>
+        <div><strong>Twin Nodes:</strong> ${nodesText}</div>
+        <ul style="margin: 0.35rem 0 0.5rem 1.1rem;">${actionsHtml}</ul>
+        <button type="button" class="btn btn-secondary" style="padding: 0.28rem 0.65rem; font-size: 0.74rem;" onclick="AdminModule.draftAdvisory('${this.escapeHtml(data.scenario_type)}')">
+          Draft HITL Advisory from Simulation ✨
+        </button>
+      `;
+    } catch (e) {
+      resultEl.textContent = 'Simulation failed: ' + e.message;
+    }
+  },
+
+  async draftAdvisory(scenarioType) {
+    if (!HYBO.token) return;
+    try {
+      const res = await fetch('/api/official/advisories/draft', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${HYBO.token}`
+        },
+        body: JSON.stringify({
+          focus: scenarioType ? `scenario:${scenarioType}` : 'operational_triage',
+          scenario_type: scenarioType || null
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        HYBO.showToast(data.detail || 'Failed to draft advisory.', 'error');
+        return;
+      }
+      HYBO.showToast('Grounded advisory draft created (pending human approval).');
+      await this.loadOfficialAdvisories();
+    } catch (e) {
+      HYBO.showToast('Advisory draft failed: ' + e.message, 'error');
+    }
+  },
+
+  async loadOfficialAdvisories() {
+    const listEl = document.getElementById('official-advisories-list');
+    if (!listEl || !HYBO.token) return;
+    try {
+      const res = await fetch('/api/official/advisories', {
+        headers: { 'Authorization': `Bearer ${HYBO.token}` }
+      });
+      if (!res.ok) return;
+      const items = await res.json();
+      if (!items.length) {
+        listEl.innerHTML = '<div class="service-card"><p style="margin:0;">No advisory drafts yet. Click <strong>Generate Grounded Advisory Draft</strong> to prepare one for human review.</p></div>';
+        return;
+      }
+      listEl.innerHTML = '';
+      items.forEach(adv => {
+        const card = document.createElement('div');
+        card.className = 'service-card advisory-card';
+        const statusBadge = adv.status === 'approved' ? 'badge-success' : (adv.status === 'rejected' ? 'badge-danger' : 'badge-warning');
+        const cites = (adv.sop_citations || []).map(c => this.escapeHtml(c)).join(', ') || 'Department Policy SLA';
+        card.innerHTML = `
+          <div>
+            <div class="service-card-header">
+              <span class="service-dept-tag">${this.escapeHtml(adv.district)} • v${adv.version}</span>
+              <span class="badge ${statusBadge}">${this.escapeHtml(adv.status.toUpperCase())}</span>
+            </div>
+            <h3>${this.escapeHtml(adv.title)}</h3>
+            <textarea id="adv-text-${this.escapeHtml(adv.id)}" rows="4">${this.escapeHtml(adv.advisory_text)}</textarea>
+            <div style="font-size: 0.72rem; color: var(--text-muted);">SOP Citations: ${cites}</div>
+          </div>
+          <div style="display: flex; gap: 0.5rem; margin-top: 0.65rem;">
+            <button type="button" class="btn btn-primary" style="flex: 1; padding: 0.35rem 0.6rem; font-size: 0.75rem;" onclick="AdminModule.decideAdvisory('${this.escapeHtml(adv.id)}', 'approve', ${adv.version})">
+              Approve &amp; Publish ✓
+            </button>
+            <button type="button" class="btn btn-secondary" style="flex: 1; padding: 0.35rem 0.6rem; font-size: 0.75rem;" onclick="AdminModule.decideAdvisory('${this.escapeHtml(adv.id)}', 'reject', ${adv.version})">
+              Reject ✕
+            </button>
+          </div>
+        `;
+        listEl.appendChild(card);
+      });
+    } catch (e) {
+      console.warn('Advisories load failed:', e);
+    }
+  },
+
+  async decideAdvisory(advisoryId, decision, expectedVersion) {
+    if (!HYBO.token) return;
+    const textArea = document.getElementById(`adv-text-${advisoryId}`);
+    const advisoryText = textArea ? textArea.value.trim() : undefined;
+    try {
+      const res = await fetch(`/api/official/advisories/${advisoryId}/decide`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${HYBO.token}`
+        },
+        body: JSON.stringify({
+          decision,
+          expected_version: expectedVersion,
+          advisory_text: advisoryText
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        HYBO.showToast(data.detail || 'Advisory update failed.', 'error');
+        return;
+      }
+      HYBO.showToast(`Advisory ${data.status} (v${data.version}).`);
+      await this.loadOfficialAdvisories();
+      if (typeof HYBO !== 'undefined' && HYBO.loadPublicAdvisories) {
+        HYBO.loadPublicAdvisories();
+      }
+    } catch (e) {
+      HYBO.showToast('Decision failed: ' + e.message, 'error');
+    }
   },
 
   setupDropzone() {

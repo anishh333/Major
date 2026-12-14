@@ -19,6 +19,7 @@ load_dotenv(dotenv_path=BASE_DIR / ".env")
 DEMO_ACCOUNTS = {
     "admin": {"email": "admin@hybo.telangana.gov.in", "password": "Admin@1234"},
     "official_verified": {"email": "official.ghmc@telangana.gov.in", "password": "Official@1234"},
+    "official_electricity": {"email": "official.tsspdcl@telangana.gov.in", "password": "Power@1234"},
     "official_transport": {"email": "official.transport@telangana.gov.in", "password": "Transport@1234"},
     "official_pending": {"email": "pending.engineer@telangana.gov.in", "password": "Pending@1234"},
     "citizen": {"email": "citizen.kavitha@gmail.com", "password": "Citizen@1234"},
@@ -68,6 +69,10 @@ class Settings(BaseModel):
 
     # Optional dedicated Hugging Face Inference Endpoint URL
     HF_INFERENCE_ENDPOINT: str = os.getenv("HF_INFERENCE_ENDPOINT", "")
+
+    # Optional Google Gemini Cloud LLM Configuration
+    GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
+    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite-preview")
     
     # Transportation provider configuration
     ROUTE_PROVIDER_URL: str = os.getenv("ROUTE_PROVIDER_URL", "")
@@ -76,6 +81,8 @@ class Settings(BaseModel):
     OVERPASS_API_URL: str = os.getenv("OVERPASS_API_URL", "https://overpass-api.de/api/interpreter")
     EV_CHARGING_PROVIDER_URL: str = os.getenv("EV_CHARGING_PROVIDER_URL", "")
     TRAFFIC_PROVIDER_URL: str = os.getenv("TRAFFIC_PROVIDER_URL", "")
+    WATER_FEED_URL: str = os.getenv("WATER_FEED_URL", "")
+    POWER_FEED_URL: str = os.getenv("POWER_FEED_URL", "")
     MAPBOX_TOKEN: str = os.getenv("MAPBOX_TOKEN", "")
 
     # Supabase Database & Storage Configuration

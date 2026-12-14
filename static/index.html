@@ -50,6 +50,7 @@
         <option value="">Local demo accounts</option>
         <option value="citizen">👤 Test: Citizen (Public)</option>
         <option value="official_pending">⏳ Test: Official (Pending Verification)</option>
+        <option value="official_electricity">⚡ Test: Official (Verified TSSPDCL Power)</option>
         <option value="official_transport">Test: Transport Official</option>
         <option value="official_verified">✅ Test: Official (Verified GHMC)</option>
         <option value="admin">🛡️ Test: System Admin</option>
@@ -71,7 +72,7 @@
       <span aria-hidden="true">📝</span>
       <span>CivicConnect AI</span>
     </button>
-    <button class="nav-tab-btn" data-tab="transportation"><span>Transportation</span></button>
+    <button class="nav-tab-btn" data-tab="transportation"><span>🌐</span><span>Urban Twin &amp; Mobility</span></button>
     <button class="nav-tab-btn" data-tab="official">
       <span>🏛️</span>
       <span>Government Official Workspace</span>
@@ -102,6 +103,8 @@
           Portals Directory ↗
         </button>
       </div>
+
+      <div id="public-advisories-strip" class="public-advisories-strip hidden" aria-live="polite"></div>
 
       <!-- ==============================================================================
            MAP & AUTHENTICATION SPLIT STAGE (REQUIREMENTS 2, 3, 5, 6, 7, 8)
@@ -573,22 +576,52 @@
          TAB 2: GOVERNMENT OFFICIAL WORKSPACE
          ========================================== -->
     <section id="tab-transportation" class="tab-pane" aria-labelledby="transport-title">
-      <div class="section-header"><h2 id="transport-title">Transportation Intelligence</h2></div>
+      <div class="section-header">
+        <h2 id="transport-title">Urban Digital Twin &amp; Mobility Intelligence</h2>
+        <button type="button" class="btn btn-secondary" id="twin-refresh-btn">Refresh Live Twin ↻</button>
+      </div>
+      <div id="twin-kpi-strip" class="twin-kpi-strip">
+        <div class="twin-kpi-card" id="twin-env-card">
+          <span class="twin-kpi-label">🌤️ Environment &amp; AQI</span>
+          <strong class="twin-kpi-value">Loading...</strong>
+          <small class="twin-kpi-meta">Open-Meteo live telemetry</small>
+        </div>
+        <div class="twin-kpi-card" id="twin-water-card">
+          <span class="twin-kpi-label">💧 Water Supply Twin</span>
+          <strong class="twin-kpi-value">Loading...</strong>
+          <small class="twin-kpi-meta">HMWSSB supply zones (155313)</small>
+        </div>
+        <div class="twin-kpi-card" id="twin-power-card">
+          <span class="twin-kpi-label">⚡ Power Grid Twin</span>
+          <strong class="twin-kpi-value">Loading...</strong>
+          <small class="twin-kpi-meta">TSSPDCL grid hubs (1912)</small>
+        </div>
+        <div class="twin-kpi-card" id="twin-civic-card">
+          <span class="twin-kpi-label">📍 Civic Pulse</span>
+          <strong class="twin-kpi-value">Loading...</strong>
+          <small class="twin-kpi-meta">Anonymized CivicConnect aggregate</small>
+        </div>
+      </div>
       <div class="transport-layout">
         <div class="transport-map-card">
-          <div id="transport-map" class="transport-map" aria-label="Hyderabad transport map"></div>
+          <div id="transport-map" class="transport-map" aria-label="Hyderabad Urban Digital Twin map"></div>
           <div class="transport-map-toolbar" aria-label="Map layers">
             <button type="button" class="transport-layer-btn active" data-layer="all">All</button>
             <button type="button" class="transport-layer-btn" data-layer="bus">Bus</button>
             <button type="button" class="transport-layer-btn" data-layer="metro">Metro</button>
             <button type="button" class="transport-layer-btn" data-layer="airport">Airport</button>
+            <button type="button" class="transport-layer-btn" data-layer="water">Water</button>
+            <button type="button" class="transport-layer-btn" data-layer="power">Power</button>
+            <button type="button" class="transport-layer-btn" data-layer="civic">Civic Pulse</button>
           </div>
         </div>
         <div class="transport-panel">
-          <h3>Nearby fuel stations</h3>
+          <h3>Nearby fuel &amp; EV stations</h3>
           <p id="fuel-search-location">Select a point on the map or use your location.</p>
           <button type="button" class="btn btn-secondary" id="transport-geolocate-btn">Use my location</button>
           <button type="button" class="btn btn-primary" id="transport-fuel-search-btn">Find nearby pumps</button>
+          <button type="button" class="btn btn-secondary" id="transport-ev-search-btn">Find EV chargers</button>
+          <button type="button" class="btn btn-secondary" id="twin-ask-ai-btn">Ask HYBO about this area</button>
           <p id="transport-fuel-result" role="status"></p>
           <h3>Route estimate</h3>
           <label>Origin latitude <input id="route-origin-lat" type="number" step="any"></label>
@@ -614,17 +647,68 @@
     <section id="tab-official" class="tab-pane">
       <div class="district-hero-card" style="margin-bottom: 1.5rem; background: #FFFFFF;">
         <div>
-          <div class="badge badge-warning" style="margin-bottom: 0.4rem; display: inline-block;">🔒 Restricted Intranet</div>
-          <h2 class="district-title">🏛️ Official Government Intranet & Protocol Repository</h2>
+          <div class="badge badge-warning" style="margin-bottom: 0.4rem; display: inline-block;" id="official-clearance-badge">🔒 Restricted Intranet</div>
+          <h2 class="district-title">🏛️ Department Operations &amp; Official Protocol Workspace</h2>
           <p class="district-desc">
-            Internal administrative circulars, department standard operating procedures (SOPs), monsoon inundation protocols, 
-            and disaster management resources.
+            Role- and jurisdiction-scoped department triage (PII-redacted), What-If stress simulation,
+            Human-in-the-Loop (HITL) advisory approvals, and internal department SOPs.
           </p>
         </div>
+        <div id="official-scope-pill" class="badge badge-info">Sign in as Verified Official</div>
+      </div>
+
+      <div id="official-access-notice" class="service-card" style="margin-bottom: 1.5rem;">
+        <h3>🔐 Department Authorization Required</h3>
+        <p style="margin: 0.35rem 0 0;">
+          Sign in as a verified Government Official (for example, <strong>TSSPDCL Electricity</strong> or <strong>GHMC</strong>)
+          or System Admin to access PII-safe department triage, What-If simulations, and HITL advisory approvals.
+          Pending or Citizen accounts remain restricted to public records.
+        </p>
+      </div>
+
+      <div id="official-ops-console" class="hidden">
+        <div id="official-hazard-banner" class="hazard-alert-banner hidden"></div>
+
+        <div class="official-ops-grid">
+          <div class="official-panel">
+            <div class="section-header" style="margin: 0 0 0.75rem;">
+              <h3 style="margin: 0;">📊 PII-Safe Department Triage</h3>
+              <button type="button" class="btn btn-secondary" id="official-refresh-triage-btn" style="padding: 0.3rem 0.65rem; font-size: 0.75rem;">Refresh ↻</button>
+            </div>
+            <p id="official-privacy-note" style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 0.75rem;"></p>
+            <div id="official-triage-metrics" class="twin-kpi-strip" style="margin-bottom: 0.75rem;"></div>
+            <div id="official-issue-breakdown" style="display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.75rem;"></div>
+            <p id="official-sla-note" style="font-size: 0.78rem; background: var(--bg-primary); padding: 0.6rem; border-radius: var(--radius-sm);"></p>
+          </div>
+
+          <div class="official-panel">
+            <h3 style="margin: 0 0 0.6rem;">🧪 Department What-If Simulator</h3>
+            <p style="font-size: 0.76rem; color: var(--text-muted); margin-bottom: 0.6rem;">
+              Test contingency readiness within your department's territory without altering live systems.
+            </p>
+            <div style="display: flex; gap: 0.5rem; margin-bottom: 0.75rem; flex-wrap: wrap;">
+              <select id="official-scenario-select" class="form-control" style="flex: 1; min-width: 200px;"></select>
+              <button type="button" class="btn btn-primary" id="official-run-sim-btn">Run Simulation</button>
+            </div>
+            <div id="official-sim-result" class="transport-route-result" style="min-height: 110px;">
+              Select a scenario and run simulation to inspect affected twin nodes and SLA actions.
+            </div>
+          </div>
+        </div>
+
+        <div class="section-header">
+          <h2><span>🛡️</span> Human-in-the-Loop (HITL) Operational Advisories</h2>
+          <button type="button" class="btn btn-primary" id="official-draft-advisory-btn">✨ Generate Grounded Advisory Draft</button>
+        </div>
+        <p style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 0.75rem;">
+          AI drafts strictly from anonymized triage counts, live weather, and verified SOPs—never raw citizen PII.
+          Drafts remain <strong>pending_approval</strong> until a verified official explicitly approves or rejects them.
+        </p>
+        <div id="official-advisories-list" class="cards-grid" style="margin-bottom: 2rem;"></div>
       </div>
 
       <div class="section-header">
-        <h2><span>📋</span> Internal Department Documents & Operational SOPs</h2>
+        <h2><span>📋</span> Internal Department Documents &amp; Operational SOPs</h2>
       </div>
 
       <div id="official-docs-container" class="cards-grid">

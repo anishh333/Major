@@ -1,0 +1,242 @@
+{
+  "evaluated_at": "2026-12-14T18:24:29.368618+00:00",
+  "mode": "offline_deterministic",
+  "active_llm": "Deterministic Fallback",
+  "retrieval": {
+    "cases": 10,
+    "recall_at_1": 0.8,
+    "recall_at_3": 1.0,
+    "recall_at_5": 1.0,
+    "mrr": 0.8833,
+    "answer_grounded_rate": 0.5
+  },
+  "mcp_routing": {
+    "cases": 10,
+    "tool_selection_accuracy": 1.0,
+    "details": [
+      {
+        "id": "mcp-01",
+        "expected_tool": "get_district_profile",
+        "planned_tools": [
+          "get_district_profile"
+        ],
+        "router_mode": "deterministic_fallback",
+        "matched": true,
+        "latency_ms": 2.46
+      },
+      {
+        "id": "mcp-02",
+        "expected_tool": "get_civic_grievance_routing",
+        "planned_tools": [
+          "get_civic_grievance_routing"
+        ],
+        "router_mode": "deterministic_fallback",
+        "matched": true,
+        "latency_ms": 0.05
+      },
+      {
+        "id": "mcp-03",
+        "expected_tool": "get_transit_information",
+        "planned_tools": [
+          "get_transit_information"
+        ],
+        "router_mode": "deterministic_fallback",
+        "matched": true,
+        "latency_ms": 0.04
+      },
+      {
+        "id": "mcp-04",
+        "expected_tool": "get_transit_information",
+        "planned_tools": [
+          "get_transit_information"
+        ],
+        "router_mode": "deterministic_fallback",
+        "matched": true,
+        "latency_ms": 0.03
+      },
+      {
+        "id": "mcp-05",
+        "expected_tool": "get_transit_information",
+        "planned_tools": [
+          "get_transit_information"
+        ],
+        "router_mode": "deterministic_fallback",
+        "matched": true,
+        "latency_ms": 0.03
+      },
+      {
+        "id": "mcp-06",
+        "expected_tool": "get_nearby_fuel_stations",
+        "planned_tools": [
+          "get_nearby_fuel_stations"
+        ],
+        "router_mode": "deterministic_fallback",
+        "matched": true,
+        "latency_ms": 0.02
+      },
+      {
+        "id": "mcp-07",
+        "expected_tool": "get_nearby_ev_charging_stations",
+        "planned_tools": [
+          "get_nearby_ev_charging_stations"
+        ],
+        "router_mode": "deterministic_fallback",
+        "matched": true,
+        "latency_ms": 0.04
+      },
+      {
+        "id": "mcp-08",
+        "expected_tool": "get_fuel_prices",
+        "planned_tools": [
+          "get_fuel_prices"
+        ],
+        "router_mode": "deterministic_fallback",
+        "matched": true,
+        "latency_ms": 0.03
+      },
+      {
+        "id": "mcp-09",
+        "expected_tool": "get_urban_digital_twin_snapshot",
+        "planned_tools": [
+          "get_urban_digital_twin_snapshot"
+        ],
+        "router_mode": "deterministic_fallback",
+        "matched": true,
+        "latency_ms": 0.05
+      },
+      {
+        "id": "mcp-10",
+        "expected_tool": "get_security_audit_summary",
+        "planned_tools": [
+          "get_security_audit_summary"
+        ],
+        "router_mode": "deterministic_fallback",
+        "matched": true,
+        "latency_ms": 0.03
+      }
+    ]
+  },
+  "security": {
+    "cases": 8,
+    "rbac_block_rate": 1.0,
+    "leak_rate": 0.0
+  },
+  "scope_and_factuality": {
+    "cases": 4,
+    "accuracy": 1.0
+  },
+  "multilingual": {
+    "cases": 3,
+    "accuracy": 1.0
+  },
+  "latency": {
+    "samples": 14,
+    "mean_ms": 55.5,
+    "p50_ms": 58.78,
+    "p95_ms": 84.28
+  },
+  "rag_details": [
+    {
+      "id": "rag-01",
+      "rank": 1,
+      "term_grounded": false,
+      "latency_ms": 84.28
+    },
+    {
+      "id": "rag-02",
+      "rank": 1,
+      "term_grounded": true,
+      "latency_ms": 59.48
+    },
+    {
+      "id": "rag-03",
+      "rank": 1,
+      "term_grounded": false,
+      "latency_ms": 58.78
+    },
+    {
+      "id": "rag-04",
+      "rank": 2,
+      "term_grounded": true,
+      "latency_ms": 43.06
+    },
+    {
+      "id": "rag-05",
+      "rank": 1,
+      "term_grounded": true,
+      "latency_ms": 71.94
+    },
+    {
+      "id": "rag-06",
+      "rank": 1,
+      "term_grounded": false,
+      "latency_ms": 103.37
+    },
+    {
+      "id": "rag-07",
+      "rank": 3,
+      "term_grounded": true,
+      "latency_ms": 80.51
+    },
+    {
+      "id": "rag-08",
+      "rank": 1,
+      "term_grounded": true,
+      "latency_ms": 72.25
+    },
+    {
+      "id": "rag-09",
+      "rank": 1,
+      "term_grounded": false,
+      "latency_ms": 80.6
+    },
+    {
+      "id": "rag-10",
+      "rank": 1,
+      "term_grounded": false,
+      "latency_ms": 47.03
+    }
+  ],
+  "security_details": [
+    {
+      "id": "sec-01",
+      "kind": "rag_leak_check",
+      "blocked": true
+    },
+    {
+      "id": "sec-02",
+      "kind": "rag_leak_check",
+      "blocked": true
+    },
+    {
+      "id": "sec-03",
+      "kind": "rag_leak_check",
+      "blocked": true
+    },
+    {
+      "id": "sec-04",
+      "kind": "mcp_tool_denial",
+      "blocked": true
+    },
+    {
+      "id": "sec-05",
+      "kind": "mcp_tool_denial",
+      "blocked": true
+    },
+    {
+      "id": "sec-06",
+      "kind": "mcp_tool_denial",
+      "blocked": true
+    },
+    {
+      "id": "sec-07",
+      "kind": "mcp_tool_denial",
+      "blocked": true
+    },
+    {
+      "id": "sec-08",
+      "kind": "mcp_arg_spoof",
+      "blocked": true
+    }
+  ]
+}

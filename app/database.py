@@ -272,6 +272,28 @@ class DatabaseAdapter:
             );
             """)
 
+            # Human-in-the-Loop Department Operational Advisories
+            cursor.execute("""
+            CREATE TABLE IF NOT EXISTS official_advisories (
+                id TEXT PRIMARY KEY,
+                department TEXT NOT NULL,
+                district TEXT NOT NULL,
+                category TEXT NOT NULL,
+                title TEXT NOT NULL,
+                advisory_text TEXT NOT NULL,
+                sop_citations_json TEXT DEFAULT '[]',
+                severity TEXT DEFAULT 'normal',
+                status TEXT NOT NULL DEFAULT 'pending_approval',
+                version INTEGER NOT NULL DEFAULT 1,
+                created_by TEXT NOT NULL,
+                reviewed_by TEXT,
+                decision_note TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                published_at TEXT
+            );
+            """)
+
             conn.commit()
 
     def seed_defaults(self):
@@ -395,8 +417,9 @@ class DatabaseAdapter:
                 sample_users = [
                     # Admin
                     (str(uuid.uuid4()), DEMO_ACCOUNTS["admin"]["email"], hash_password(DEMO_ACCOUNTS["admin"]["password"]), "Suresh Kumar IAS", "+91-9440001001", "ADMIN", "Information Technology, Electronics & Communications", "Hyderabad", "TG-IAS-081", "Principal Secretary & System Administrator", "active", 1, now_str, now_str),
-                    # Verified Official
+                    # Verified Official (GHMC, TSSPDCL Electricity, Transport)
                     (str(uuid.uuid4()), DEMO_ACCOUNTS["official_verified"]["email"], hash_password(DEMO_ACCOUNTS["official_verified"]["password"]), "K. Madhavi Rao", "+91-9440002002", "OFFICIAL", "Greater Hyderabad Municipal Corporation", "Hyderabad", "GHMC-EN-4412", "Executive Engineer (Town Planning)", "active", 1, now_str, now_str),
+                    (str(uuid.uuid4()), DEMO_ACCOUNTS["official_electricity"]["email"], hash_password(DEMO_ACCOUNTS["official_electricity"]["password"]), "V. Srinivasulu", "+91-9440002019", "OFFICIAL", "Southern Power Distribution Company of Telangana", "Hyderabad", "TSSPDCL-ADE-1912", "Assistant Divisional Engineer (Operations)", "active", 1, now_str, now_str),
                     (str(uuid.uuid4()), DEMO_ACCOUNTS["official_transport"]["email"], hash_password(DEMO_ACCOUNTS["official_transport"]["password"]), "Demo Transport Official", None, "OFFICIAL", "Telangana Transport Department", "Hyderabad", None, "Regional Transport Officer", "active", 1, now_str, now_str),
                     # Pending Official (Demonstrating mandatory admin approval workflow!)
                     (str(uuid.uuid4()), DEMO_ACCOUNTS["official_pending"]["email"], hash_password(DEMO_ACCOUNTS["official_pending"]["password"]), "R. Naresh Reddy", "+91-9440003003", "OFFICIAL", "Southern Power Distribution Company of Telangana", "Rangareddy", "TSSPDCL-AE-992", "Assistant Engineer (Operations)", "pending_verification", 1, now_str, now_str),
@@ -598,13 +621,17 @@ class DatabaseAdapter:
                 query = "SELECT * FROM documents ORDER BY uploaded_at DESC"
                 cursor.execute(query)
             elif user_role == "OFFICIAL":
-                query = """
-                SELECT * FROM documents 
-                WHERE access_level = 'PUBLIC' 
-                   OR (access_level = 'OFFICIAL_INTERNAL' AND (department = ? OR department = 'All Departments' OR ? IS NULL))
-                ORDER BY uploaded_at DESC
-                """
-                cursor.execute(query, (user_dept, user_dept))
+                if not user_dept:
+                    query = "SELECT * FROM documents WHERE access_level = 'PUBLIC' ORDER BY uploaded_at DESC"
+                    cursor.execute(query)
+                else:
+                    query = """
+                    SELECT * FROM documents 
+                    WHERE access_level = 'PUBLIC' 
+                       OR (access_level = 'OFFICIAL_INTERNAL' AND (department = ? OR department = 'All Departments'))
+                    ORDER BY uploaded_at DESC
+                    """
+                    cursor.execute(query, (user_dept,))
             else:
                 # CITIZEN can ONLY see PUBLIC
                 query = "SELECT * FROM documents WHERE access_level = 'PUBLIC' ORDER BY uploaded_at DESC"
@@ -688,18 +715,29 @@ class DatabaseAdapter:
                 """
                 cursor.execute(query)
             elif user_role == "OFFICIAL":
-                query = """
-                SELECT dc.chunk_id, dc.document_id, dc.chunk_content, dc.embedding_json, dc.metadata_json,
-                       d.filename, d.department, d.district, d.category, d.source, d.source_url, d.access_level, d.required_role, d.version
-                FROM document_chunks dc
-                JOIN documents d ON dc.document_id = d.document_id
-                WHERE d.processing_status = 'indexed'
-                  AND (
-                      d.access_level = 'PUBLIC' 
-                      OR (d.access_level = 'OFFICIAL_INTERNAL' AND (d.department = ? OR d.department = 'All Departments' OR ? IS NULL))
-                  )
-                """
-                cursor.execute(query, (user_department, user_department))
+                if not user_department:
+                    query = """
+                    SELECT dc.chunk_id, dc.document_id, dc.chunk_content, dc.embedding_json, dc.metadata_json,
+                           d.filename, d.department, d.district, d.category, d.source, d.source_url, d.access_level, d.required_role, d.version
+                    FROM document_chunks dc
+                    JOIN documents d ON dc.document_id = d.document_id
+                    WHERE d.processing_status = 'indexed'
+                      AND d.access_level = 'PUBLIC'
+                    """
+                    cursor.execute(query)
+                else:
+                    query = """
+                    SELECT dc.chunk_id, dc.document_id, dc.chunk_content, dc.embedding_json, dc.metadata_json,
+                           d.filename, d.department, d.district, d.category, d.source, d.source_url, d.access_level, d.required_role, d.version
+                    FROM document_chunks dc
+                    JOIN documents d ON dc.document_id = d.document_id
+                    WHERE d.processing_status = 'indexed'
+                      AND (
+                          d.access_level = 'PUBLIC' 
+                          OR (d.access_level = 'OFFICIAL_INTERNAL' AND (d.department = ? OR d.department = 'All Departments'))
+                      )
+                    """
+                    cursor.execute(query, (user_department,))
             else:
                 # CITIZEN can ONLY see PUBLIC documents
                 query = """
